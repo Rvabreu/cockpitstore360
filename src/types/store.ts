@@ -33,3 +33,26 @@ export interface OrderWithEvents {
   statusLabel: string
   events: OrderEvent[]
 }
+
+export interface DeliveryWindow {
+  id: string
+  label: string
+}
+
+export interface DeliveryAvailability {
+  date: string
+  minDate: string
+  maxDate: string
+  windows: DeliveryWindow[]
+}
+
+export interface CheckoutInput {
+  productId: string
+  date: string
+  windowId: string
+}
+
+export interface CheckoutOrder extends OrderWithEvents {
+  delivery: { date: string; windowId: string; windowLabel: string }
+  confirmation: { recipient: string; subject: string; body: string; simulatedAt: string }
+}

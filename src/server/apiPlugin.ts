@@ -1,6 +1,7 @@
 import type { Plugin } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { getAllProducts, getOrderWithEvents, advanceOrderStep, seedDatabase } from './db'
+import { getAllProducts, getOrderWithEvents, advanceOrderStep, seedDatabase, SeedResetConflictError } from './db'
+import { handleCheckoutApi } from './checkoutApi'
 
 const NOT_FOUND_MESSAGE = 'Pedido não localizado neste ambiente de demonstração.'
 
@@ -32,6 +33,7 @@ export function storeApiPlugin(): Plugin {
     const method = req.method?.toUpperCase() || 'GET'
 
     try {
+      if (await handleCheckoutApi(req, res)) return
       // GET /api/products
       if (/^\/api\/products$/.test(pathname) && method === 'GET') {
         return sendJson(res, 200, getAllProducts())
@@ -72,6 +74,9 @@ export function storeApiPlugin(): Plugin {
       // If no route matched in /api
       return sendJson(res, 404, { error: 'Endpoint não encontrado' })
     } catch (err: any) {
+      if (err instanceof SeedResetConflictError) {
+        return sendJson(res, err.status, { error: err.message })
+      }
       console.error('API Error:', err)
       return sendJson(res, 500, { error: err.message || 'Erro interno no servidor' })
     }

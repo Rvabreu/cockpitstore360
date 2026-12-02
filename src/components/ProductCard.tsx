@@ -44,6 +44,13 @@ export default function ProductCard({ product }: { product: Product }) {
         <div className="text-[23px] font-extrabold tracking-[-.9px] mt-[15px]">
           {currencyFormatter.format(product.price)}
         </div>
+        <a
+          href={`/checkout?product=${encodeURIComponent(product.id)}`}
+          className="inline-flex mt-4 px-4 py-3 rounded-xl bg-[#ff633b] text-[#160c08] font-bold text-sm no-underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ffb69d]"
+          aria-label={`Simular pedido de ${product.name}`}
+        >
+          Simular pedido
+        </a>
       </div>
     </article>
   )

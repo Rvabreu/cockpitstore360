@@ -1,8 +1,11 @@
 import Database from 'better-sqlite3'
 import path from 'node:path'
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import type { OrderEvent, OrderWithEvents, Product } from '../types/store'
+import type { CheckoutInput, CheckoutOrder } from '../types/store'
 import { INITIAL_PRODUCTS, INITIAL_ORDER } from '../services/storeService'
+import { CheckoutValidationError, DEMO_DISCLAIMER, formatDeliveryDate, getDeliveryAvailability } from '../services/delivery'
 
 const AWAITING_DETAIL = 'Aguardando atualização'
 
@@ -53,16 +56,37 @@ export function getDatabase(): InstanceType<typeof Database> {
       detail TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS checkout_confirmations (
+      order_id TEXT PRIMARY KEY REFERENCES orders(id),
+      delivery_date TEXT NOT NULL,
+      window_id TEXT NOT NULL,
+      window_label TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      simulated_at TEXT NOT NULL
+    );
   `)
 
   // Check if seed needed
   const countRow = db.prepare('SELECT COUNT(*) as count FROM products').get() as { count: number }
-  if (countRow.count === 0) {
+  const orderCount = db.prepare('SELECT COUNT(*) as count FROM orders').get() as { count: number }
+  const eventCount = db.prepare('SELECT COUNT(*) as count FROM order_events').get() as { count: number }
+  if (countRow.count === 0 && orderCount.count === 0 && eventCount.count === 0) {
     seedDatabase(db)
   }
 
   dbInstance = db
   return dbInstance
+}
+
+export class SeedResetConflictError extends Error {
+  readonly status = 409
+
+  constructor() {
+    super('Reset indisponível: existem pedidos demonstrativos confirmados. Os dados foram preservados.')
+  }
 }
 
 export function seedDatabase(db: InstanceType<typeof Database> = getDatabase()) {
@@ -82,6 +106,9 @@ export function seedDatabase(db: InstanceType<typeof Database> = getDatabase()) 
   `)
 
   const transaction = db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM checkout_confirmations LIMIT 1').get()) {
+      throw new SeedResetConflictError()
+    }
     db.prepare('DELETE FROM order_events').run()
     db.prepare('DELETE FROM orders').run()
     db.prepare('DELETE FROM products').run()
@@ -213,4 +240,40 @@ export function advanceOrderStep(id: string): OrderWithEvents | null {
   db.prepare('UPDATE orders SET current_step = ? WHERE id = ?').run(nextStep, id)
 
   return getOrderWithEvents(id)
+}
+
+export function getCheckoutOrder(id: string): CheckoutOrder | null {
+  const db = getDatabase()
+  const snapshot = db.prepare('SELECT * FROM checkout_confirmations WHERE order_id = ?').get(id) as {
+    delivery_date: string; window_id: string; window_label: string; recipient: string;
+    subject: string; body: string; simulated_at: string
+  } | undefined
+  const order = snapshot && getOrderWithEvents(id)
+  if (!snapshot || !order) return null
+  return {
+    ...order,
+    delivery: { date: snapshot.delivery_date, windowId: snapshot.window_id, windowLabel: snapshot.window_label },
+    confirmation: { recipient: snapshot.recipient, subject: snapshot.subject, body: snapshot.body, simulatedAt: snapshot.simulated_at },
+  }
+}
+
+export function createCheckoutOrder(input: CheckoutInput, now = new Date()): CheckoutOrder {
+  if (!input || typeof input.productId !== 'string' || typeof input.date !== 'string' || typeof input.windowId !== 'string') {
+    throw new CheckoutValidationError('Informe produto, data e janela de entrega.')
+  }
+  const db = getDatabase()
+  return db.transaction(() => {
+    const product = db.prepare('SELECT id, name, price FROM products WHERE id = ?').get(input.productId) as { id: string; name: string; price: number } | undefined
+    if (!product) throw new CheckoutValidationError('Produto não disponível para esta demonstração.')
+    const window = getDeliveryAvailability(input.date, now).windows.find((item) => item.id === input.windowId)
+    if (!window) throw new CheckoutValidationError('Janela indisponível para esta data. Escolha outra data ou janela.')
+    const id = `DEMO-${randomUUID().toUpperCase()}`
+    const placedAt = now.toISOString()
+    const subject = `Confirmação DEMONSTRATIVA do pedido ${id}`
+    const body = `Pedido ${id}: 1 unidade de ${product.name}. Entrega fictícia: ${formatDeliveryDate(input.date)}, ${window.label}. Total demonstrativo: ${product.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}. ${DEMO_DISCLAIMER}`
+    db.prepare('INSERT INTO orders (id, product_id, product_name, variant, quantity, total, placed_at, current_step) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, product.id, product.name, 'Demonstração', 1, product.price, placedAt, 0)
+    db.prepare('INSERT INTO order_events (id, order_id, step_index, title, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(randomUUID(), id, 0, 'Pedido demonstrativo confirmado', 'Confirmação simulada; nenhum envio real.', placedAt)
+    db.prepare('INSERT INTO checkout_confirmations (order_id, delivery_date, window_id, window_label, recipient, subject, body, simulated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, input.date, window.id, window.label, 'cliente@exemplo.invalid (destinatário fictício)', subject, body, placedAt)
+    return getCheckoutOrder(id)!
+  })()
 }

@@ -26,5 +26,6 @@ describe('ProductCard', () => {
     expect(screen.getByText('Orbit Headphones Pro')).toBeInTheDocument()
     expect(screen.getByText('Som premium para qualquer jornada.')).toBeInTheDocument()
     expect(screen.getByText('Áudio imersivo')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Simular pedido de Orbit Headphones Pro' })).toHaveAttribute('href', '/checkout?product=prod-orbit')
   })
 })

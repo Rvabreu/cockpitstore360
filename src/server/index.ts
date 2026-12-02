@@ -1,6 +1,7 @@
 import express from 'express'
 import path from 'node:path'
-import { getAllProducts, getOrderWithEvents, advanceOrderStep, seedDatabase } from './db'
+import { getAllProducts, getOrderWithEvents, advanceOrderStep, seedDatabase, SeedResetConflictError } from './db'
+import { handleCheckoutApi } from './checkoutApi'
 
 const NOT_FOUND_MESSAGE = 'Pedido não localizado neste ambiente de demonstração.'
 
@@ -17,6 +18,17 @@ function normalizeId(raw: string): string {
 
 export function createApiRouter() {
   const router = express.Router()
+  router.use(async (req, res, next) => {
+    const originalUrl = req.url
+    req.url = req.originalUrl
+    let handled = false
+    try {
+      handled = await handleCheckoutApi(req, res)
+    } finally {
+      req.url = originalUrl
+    }
+    if (!handled) next()
+  })
 
   // GET /api/products
   router.get('/products', (_req, res) => {
@@ -63,7 +75,7 @@ export function createApiRouter() {
         order: getOrderWithEvents('CS-2048'),
       })
     } catch (err: any) {
-      res.status(500).json({ error: err.message })
+      res.status(err instanceof SeedResetConflictError ? err.status : 500).json({ error: err.message })
     }
   })
 
@@ -72,7 +84,6 @@ export function createApiRouter() {
 
 export function startStandaloneServer(port = 5000) {
   const app = express()
-  app.use(express.json())
   app.use('/api', createApiRouter())
 
   const clientDist = path.resolve(process.cwd(), 'dist/client')
